@@ -8,6 +8,7 @@ import app from '../app.js';
 import Collection from '../models/Collection.js';
 import ApiRequest from '../models/ApiRequest.js';
 import RequestHistory from '../models/RequestHistory.js';
+import { sanitizeJsonBodyForHistory } from '../utils/validators.js';
 
 let mongoServer;
 
@@ -38,11 +39,12 @@ const mockPublicDns = () => {
   vi.spyOn(dns, 'lookup').mockImplementation((hostname, opts, cb) => {
     const callback = typeof opts === 'function' ? opts : cb;
     const options = typeof opts === 'function' ? {} : opts;
-    if (hostname === 'api.example.com') {
+    if (hostname === 'api.example.com' || hostname === 'public.example.net') {
       if (options && options.all) {
-        return callback(null, [{ address: '93.184.216.34', family: 4 }]);
+        const address = hostname === 'api.example.com' ? '93.184.216.34' : '93.184.216.35';
+        return callback(null, [{ address, family: 4 }]);
       }
-      return callback(null, '93.184.216.34', 4);
+      return callback(null, hostname === 'api.example.com' ? '93.184.216.34' : '93.184.216.35', 4);
     }
     return originalLookup(hostname, opts, cb);
   });
@@ -242,6 +244,170 @@ describe('APIVault Execution, SSRF Protection, and History', () => {
     expect(badJson.status).toBe(400);
   });
 
+  it('redacts nested mixed-case body secrets before persisting history and omits oversized bodies', async () => {
+    mockPublicDns();
+    const axiosSpy = vi.spyOn(axios, 'request');
+    const requestBody = {
+      Password: 'top-secret',
+      profile: {
+        authToken: 'nested-token',
+        name: 'Bob',
+        items: [{ API_KEY: 'nested-key', visible: true }],
+      },
+    };
+    const originalBody = JSON.stringify(requestBody);
+
+    axiosSpy.mockResolvedValueOnce({
+      status: 201,
+      statusText: 'Created',
+      headers: { 'content-type': 'application/json' },
+      data: Buffer.from('{"created":true}'),
+    });
+
+    const response = await request(app).post('/api/execute').send({
+      method: 'POST',
+      url: 'https://api.example.com/users',
+      body: originalBody,
+    });
+
+    expect(response.status).toBe(200);
+    expect(axiosSpy.mock.calls[0][0].data).toBe(originalBody);
+
+    let history = await RequestHistory.findOne().lean();
+    expect(JSON.parse(history.body)).toEqual({
+      Password: '[REDACTED]',
+      profile: {
+        authToken: '[REDACTED]',
+        name: 'Bob',
+        items: [{ API_KEY: '[REDACTED]', visible: true }],
+      },
+    });
+
+    const oversizedBody = JSON.stringify({ message: 'x'.repeat(65536) });
+    axiosSpy.mockResolvedValueOnce({
+      status: 200,
+      statusText: 'OK',
+      headers: { 'content-type': 'application/json' },
+      data: Buffer.from('{"ok":true}'),
+    });
+
+    const oversizedResponse = await request(app).post('/api/execute').send({
+      method: 'POST',
+      url: 'https://api.example.com/large',
+      body: oversizedBody,
+    });
+
+    expect(oversizedResponse.status).toBe(200);
+    history = await RequestHistory.findOne({ url: 'https://api.example.com/large' }).lean();
+    expect(history.body).toBe('[OMITTED: body exceeds 64 KB]');
+    expect(history.body).not.toContain('x'.repeat(100));
+  });
+
+  it('omits malformed JSON when sanitizing history bodies', () => {
+    expect(sanitizeJsonBodyForHistory('{"password":')).toBe('[OMITTED: invalid JSON]');
+  });
+
+  it('redacts request bodies when an execution failure is recorded', async () => {
+    mockPublicDns();
+    const axiosSpy = vi.spyOn(axios, 'request');
+    const executionError = new Error('connection refused');
+    executionError.code = 'ECONNREFUSED';
+    axiosSpy.mockRejectedValueOnce(executionError);
+
+    const response = await request(app).post('/api/execute').send({
+      method: 'POST',
+      url: 'https://api.example.com/failure',
+      body: '{"profile":{"Password":"hidden","name":"Bob"}}',
+    });
+
+    expect(response.status).toBe(502);
+    const history = await RequestHistory.findOne().lean();
+    expect(JSON.parse(history.body)).toEqual({
+      profile: { Password: '[REDACTED]', name: 'Bob' },
+    });
+  });
+
+  it('preserves headers and request bodies across same-origin 307 redirects', async () => {
+    mockPublicDns();
+    const axiosSpy = vi.spyOn(axios, 'request');
+    const body = '{"name":"Bob"}';
+
+    axiosSpy
+      .mockResolvedValueOnce({
+        status: 307,
+        statusText: 'Temporary Redirect',
+        headers: { location: '/next' },
+        data: Buffer.alloc(0),
+      })
+      .mockResolvedValueOnce({
+        status: 200,
+        statusText: 'OK',
+        headers: { 'content-type': 'application/json' },
+        data: Buffer.from('{"ok":true}'),
+      });
+
+    const response = await request(app).post('/api/execute').send({
+      method: 'POST',
+      url: 'https://api.example.com/start',
+      headers: [
+        { key: 'Authorization', value: 'Bearer sensitive-token' },
+        { key: 'Cookie', value: 'session=sensitive-session' },
+        { key: 'X-Custom', value: 'custom-value' },
+        { key: 'Accept', value: 'application/json' },
+      ],
+      body,
+    });
+
+    expect(response.status).toBe(200);
+    expect(axiosSpy).toHaveBeenCalledTimes(2);
+    expect(axiosSpy.mock.calls[1][0].headers).toEqual(axiosSpy.mock.calls[0][0].headers);
+    expect(axiosSpy.mock.calls[1][0].data).toBe(body);
+  });
+
+  it('uses only safe headers and no body for cross-origin 307 redirects', async () => {
+    mockPublicDns();
+    const axiosSpy = vi.spyOn(axios, 'request');
+
+    axiosSpy
+      .mockResolvedValueOnce({
+        status: 307,
+        statusText: 'Temporary Redirect',
+        headers: { location: 'https://public.example.net/next' },
+        data: Buffer.alloc(0),
+      })
+      .mockResolvedValueOnce({
+        status: 200,
+        statusText: 'OK',
+        headers: { 'content-type': 'application/json' },
+        data: Buffer.from('{"ok":true}'),
+      });
+
+    const response = await request(app).post('/api/execute').send({
+      method: 'POST',
+      url: 'https://api.example.com/start',
+      headers: [
+        { key: 'Authorization', value: 'Bearer sensitive-token' },
+        { key: 'Cookie', value: 'session=sensitive-session' },
+        { key: 'X-Api-Key', value: 'sensitive-key' },
+        { key: 'X-Custom', value: 'custom-value' },
+        { key: 'Accept', value: 'application/json' },
+        { key: 'Accept-Language', value: 'en-US' },
+        { key: 'User-Agent', value: 'APIVault-test' },
+      ],
+      body: '{"password":"sensitive-body"}',
+    });
+
+    expect(response.status).toBe(200);
+    expect(axiosSpy).toHaveBeenCalledTimes(2);
+    const redirectedRequest = axiosSpy.mock.calls[1][0];
+    expect(redirectedRequest.data).toBeUndefined();
+    expect(redirectedRequest.headers).toEqual({
+      Accept: 'application/json',
+      'Accept-Language': 'en-US',
+      'User-Agent': 'APIVault-test',
+    });
+  });
+
   it('executes GET, POST, PUT, DELETE, 404, 500, and non-JSON responses and sanitizes history', async () => {
     mockPublicDns();
 
@@ -394,6 +560,7 @@ describe('APIVault Execution, SSRF Protection, and History', () => {
     });
     expect(redirectRes.status).toBe(400);
     expect(redirectRes.body.success).toBe(false);
+    expect(axiosSpy).toHaveBeenCalledTimes(1);
 
     // Timeout returns 504 and records failed history entry
     const timeoutErr = new Error('timeout of 10000ms exceeded');

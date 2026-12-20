@@ -10,6 +10,7 @@ import {
   sanitizeUrlForHistory,
   sanitizeHeadersForHistory,
   sanitizeParamsForHistory,
+  sanitizeJsonBodyForHistory,
 } from '../utils/validators.js';
 
 export const executeRequest = async (req, res, next) => {
@@ -26,7 +27,7 @@ export const executeRequest = async (req, res, next) => {
     const sanitizedHeaders = sanitizeHeadersForHistory(validHeaders);
     const historyBody =
       normalizedMethod !== 'GET' && normalizedMethod !== 'DELETE'
-        ? validatedBody.slice(0, 65536)
+        ? sanitizeJsonBodyForHistory(validatedBody)
         : '';
 
     if (collectionId && isValidObjectId(collectionId)) {

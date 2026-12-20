@@ -46,6 +46,12 @@ const HOP_BY_HOP_HEADERS = new Set([
   'content-length',
 ]);
 
+const CROSS_ORIGIN_SAFE_HEADERS = new Set([
+  'accept',
+  'accept-language',
+  'user-agent',
+]);
+
 const ipv4ToInt = (ip) => {
   const parts = ip.split('.').map(Number);
   if (parts.length !== 4 || parts.some((n) => Number.isNaN(n) || n < 0 || n > 255)) {
@@ -299,7 +305,7 @@ export const executeExternalRequest = async ({
     normalizedMethod !== 'DELETE' &&
     validatedBody.trim() !== '';
 
-  const requestHeaders = buildRequestHeaders(headers, shouldSendBody);
+  let requestHeaders = buildRequestHeaders(headers, shouldSendBody);
   const effectiveTimeout = Math.min(Math.max(Number(timeoutMs) || DEFAULT_TIMEOUT_MS, 1000), 30000);
 
   let currentUrlObj = initialUrlObj;
@@ -351,6 +357,15 @@ export const executeExternalRequest = async ({
         }
         if (nextUrl.username || nextUrl.password) {
           throw new ValidationError('Redirect with embedded credentials is blocked', 400);
+        }
+
+        if (nextUrl.origin !== currentUrlObj.origin) {
+          requestHeaders = Object.fromEntries(
+            Object.entries(requestHeaders).filter(([key]) =>
+              CROSS_ORIGIN_SAFE_HEADERS.has(key.toLowerCase())
+            )
+          );
+          currentData = undefined;
         }
 
         if ([301, 302, 303].includes(response.status) && currentMethod !== 'GET') {

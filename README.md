@@ -348,6 +348,73 @@ Verified spawning `node server.js` (connected to a local test MongoDB instance) 
 
 ## AI-Assisted Development Experience – Code0
 
-Code0 was configured and authentication was completed.
-However, GitHub Copilot model-access restrictions prevented
-successful AI-assisted interactions during this development session.
+### Activity 1: Application Architecture Analysis
+
+**Task:** 
+Analyse the APIVault application architecture, repository
+structure, data flow and integration boundaries.
+
+**How Code0 Assisted:**
+- Identified the React frontend entry points and routing.
+- Explained the API service layer and frontend-backend communication.
+- Mapped Express routes, controllers and middleware.
+- Identified MongoDB models and their relationships.
+- Traced the external API execution workflow.
+
+**Independent Verification:**
+- Cross-checked the identified file paths against the source code.
+- Verified frontend routes and backend endpoint mappings.
+- Checked controller and Mongoose model usage.
+- Inspected the external API execution service.
+- Reviewed the identified redirect URL and IPv6 security limitations.
+
+**Outcome:**
+Gained a clearer understanding of the application's architecture,
+data flow and integration boundaries. The review also identified
+areas that could be improved in the existing implementation.
+
+**Code Changes:** No code changes were made during this activity.
+
+### Activity 2: Security Review and Vulnerability Assessment
+
+**Task:**
+Review and improve APIVault's security, focusing on SSRF
+protection, sensitive request-history data and redirect handling.
+
+**How Code0 Assisted:**
+- Identified six potential security findings.
+- Analysed request-body persistence and sensitive-data exposure.
+- Identified credential forwarding across cross-origin redirects.
+- Proposed recursive JSON redaction and redirect isolation.
+- Implemented the approved security fixes.
+- Added regression tests for the security changes.
+
+**Independent Verification:**
+- Reinspected the modified source files and Git diff.
+- Verified recursive redaction of nested objects and arrays.
+- Verified malformed and oversized bodies are omitted.
+- Confirmed original request bodies remain unchanged for outbound execution.
+- Checked same-origin and cross-origin redirect handling.
+- Verified existing SSRF destination and socket-level checks remain present.
+
+**Outcome:**
+Implemented recursive request-history body sanitization
+and cross-origin redirect credential isolation.
+
+Automated testing using Vitest reported 13 passing tests
+across one test file.
+
+**Files Modified:**
+- server/utils/validators.js
+- server/controllers/executionController.js
+- server/services/apiExecutionService.js
+- server/tests/api.test.js
+
+**Limitations:**
+Redaction depends on configured sensitive-key patterns.
+The redirect tests use mocked Axios requests and do not
+establish real network-level behaviour.
+
+
+
+
