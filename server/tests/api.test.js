@@ -9,6 +9,7 @@ import Collection from '../models/Collection.js';
 import ApiRequest from '../models/ApiRequest.js';
 import RequestHistory from '../models/RequestHistory.js';
 import { sanitizeJsonBodyForHistory } from '../utils/validators.js';
+import { cleanupMongoTestServer } from './helpers/mongoTestCleanup.js';
 
 let mongoServer;
 
@@ -19,10 +20,10 @@ beforeAll(async () => {
 }, 120_000);
 
 afterAll(async () => {
-  await mongoose.disconnect();
-  if (mongoServer) {
-    await mongoServer.stop();
-  }
+  await cleanupMongoTestServer({
+    disconnect: () => mongoose.disconnect(),
+    stop: () => (mongoServer ? mongoServer.stop() : Promise.resolve()),
+  });
 });
 
 beforeEach(async () => {
@@ -105,6 +106,33 @@ describe('APIVault Collections API', () => {
 
     const remainingRequests = await ApiRequest.find({ collectionId: colId });
     expect(remainingRequests).toHaveLength(0);
+  });
+
+  it('reports partial collection deletion when deleting the collection fails after requests are removed', async () => {
+    const collection = await Collection.create({ name: 'Partial delete' });
+    await ApiRequest.create({
+      collectionId: collection.id,
+      name: 'Saved request',
+      method: 'GET',
+      url: 'https://api.example.com/items',
+    });
+    vi.spyOn(Collection, 'findByIdAndDelete').mockRejectedValue(
+      new Error('collection deletion unavailable')
+    );
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const response = await request(app).delete(`/api/collections/${collection.id}`);
+
+    expect(response.status).toBe(500);
+    expect(response.body).toEqual({
+      success: false,
+      message: 'An unexpected server error occurred',
+    });
+    expect(await ApiRequest.countDocuments({ collectionId: collection.id })).toBe(0);
+    expect(await Collection.exists({ _id: collection.id })).not.toBeNull();
+    expect(errorSpy).toHaveBeenCalledWith(
+      expect.stringContaining(`DELETE /api/collections/${collection.id}: collection deletion unavailable`)
+    );
   });
 
   it('rejects empty collection name and handles missing/invalid collection IDs', async () => {
@@ -220,6 +248,7 @@ describe('APIVault Saved Requests API', () => {
   it('keeps a created request successful when its collection timestamp update fails', async () => {
     const collection = await Collection.create({ name: 'Timestamp failure' });
     vi.spyOn(Collection, 'findByIdAndUpdate').mockRejectedValue(new Error('database unavailable'));
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
     const response = await request(app)
       .post('/api/requests')
@@ -232,6 +261,10 @@ describe('APIVault Saved Requests API', () => {
 
     expect(response.status).toBe(201);
     expect(await ApiRequest.countDocuments({ collectionId: collection.id })).toBe(1);
+    expect(errorSpy).toHaveBeenCalledWith(
+      'Failed to update collection access timestamp:',
+      'database unavailable'
+    );
   });
 
   it('keeps an updated request successful when its collection timestamp update fails', async () => {
@@ -243,6 +276,7 @@ describe('APIVault Saved Requests API', () => {
       url: 'https://api.example.com/items',
     });
     vi.spyOn(Collection, 'findByIdAndUpdate').mockRejectedValue(new Error('database unavailable'));
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
     const response = await request(app)
       .put(`/api/requests/${savedRequest.id}`)
@@ -251,6 +285,10 @@ describe('APIVault Saved Requests API', () => {
     expect(response.status).toBe(200);
     expect(response.body.data.name).toBe('Updated successfully');
     expect((await ApiRequest.findById(savedRequest.id)).name).toBe('Updated successfully');
+    expect(errorSpy).toHaveBeenCalledWith(
+      'Failed to update collection access timestamp:',
+      'database unavailable'
+    );
   });
 
   it('rejects incorrectly typed key/value entries instead of coercing them', async () => {
@@ -329,6 +367,57 @@ describe('APIVault Saved Requests API', () => {
 });
 
 describe('APIVault Execution, SSRF Protection, and History', () => {
+  it('characterizes history persistence failure after one successful upstream request', async () => {
+    mockPublicDns();
+    const axiosSpy = vi.spyOn(axios, 'request').mockResolvedValueOnce({
+      status: 201,
+      statusText: 'Created',
+      headers: { 'content-type': 'application/json' },
+      data: Buffer.from('{"created":true}'),
+    });
+    vi.spyOn(RequestHistory, 'create').mockRejectedValueOnce(
+      new Error('history database unavailable')
+    );
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const response = await request(app).post('/api/execute').send({
+      method: 'POST',
+      url: 'https://api.example.com/items',
+      body: '{"name":"created upstream"}',
+    });
+
+    expect(axiosSpy).toHaveBeenCalledTimes(1);
+    expect(response.status).toBe(500);
+    expect(response.body).toEqual({
+      success: false,
+      message: 'An unexpected server error occurred',
+    });
+    expect(response.text).not.toContain('history database unavailable');
+    expect(errorSpy).toHaveBeenCalledWith(
+      expect.stringContaining(`POST /api/execute: history database unavailable`)
+    );
+    expect(await RequestHistory.countDocuments()).toBe(0);
+  });
+
+  it('returns a generic 500 when clearing history fails without exposing database details', async () => {
+    vi.spyOn(RequestHistory, 'deleteMany').mockRejectedValueOnce(
+      new Error('history deletion secret')
+    );
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const response = await request(app).delete('/api/history');
+
+    expect(response.status).toBe(500);
+    expect(response.body).toEqual({
+      success: false,
+      message: 'An unexpected server error occurred',
+    });
+    expect(response.text).not.toContain('history deletion secret');
+    expect(errorSpy).toHaveBeenCalledWith(
+      expect.stringContaining('DELETE /api/history: history deletion secret')
+    );
+  });
+
   it('blocks localhost, private IPs, metadata endpoints, and non-HTTP protocols', async () => {
     const blockedUrls = [
       'http://localhost:5000/api/health',
@@ -528,6 +617,81 @@ describe('APIVault Execution, SSRF Protection, and History', () => {
       'Accept-Language': 'en-US',
       'User-Agent': 'APIVault-test',
     });
+  });
+
+  it.each([
+    [301, 'GET', undefined],
+    [302, 'GET', undefined],
+    [303, 'GET', undefined],
+    [308, 'POST', '{"name":"Bob"}'],
+  ])('applies method/body redirect semantics for same-origin HTTP %i', async (status, expectedMethod, expectedBody) => {
+    mockPublicDns();
+    const axiosSpy = vi.spyOn(axios, 'request');
+    axiosSpy
+      .mockResolvedValueOnce({
+        status,
+        statusText: 'Redirect',
+        headers: { location: '/next' },
+        data: Buffer.alloc(0),
+      })
+      .mockResolvedValueOnce({
+        status: 200,
+        statusText: 'OK',
+        headers: {},
+        data: Buffer.from('ok'),
+      });
+
+    const response = await request(app).post('/api/execute').send({
+      method: 'POST',
+      url: 'https://api.example.com/start',
+      body: '{"name":"Bob"}',
+    });
+
+    expect(response.status).toBe(200);
+    expect(axiosSpy).toHaveBeenCalledTimes(2);
+    expect(axiosSpy.mock.calls[1][0].method).toBe(expectedMethod);
+    expect(axiosSpy.mock.calls[1][0].data).toBe(expectedBody);
+  });
+
+  it('rejects redirect chains longer than the configured maximum', async () => {
+    mockPublicDns();
+    const axiosSpy = vi.spyOn(axios, 'request');
+    for (let index = 0; index < 6; index += 1) {
+      axiosSpy.mockResolvedValueOnce({
+        status: 307,
+        statusText: 'Temporary Redirect',
+        headers: { location: `/redirect-${index + 1}` },
+        data: Buffer.alloc(0),
+      });
+    }
+
+    const response = await request(app).post('/api/execute').send({
+      method: 'GET',
+      url: 'https://api.example.com/start',
+    });
+
+    expect(response.status).toBe(502);
+    expect(response.body.errorCode).toBe('REQUEST_FAILED');
+    expect(axiosSpy).toHaveBeenCalledTimes(6);
+  });
+
+  it('maps a mocked Axios response-too-large error without testing transport enforcement', async () => {
+    mockPublicDns();
+    const oversizedError = new Error('maxContentLength size of 5242880 exceeded');
+    oversizedError.code = 'ERR_FR_MAX_CONTENT_LENGTH_EXCEEDED';
+    const axiosSpy = vi.spyOn(axios, 'request').mockRejectedValueOnce(oversizedError);
+
+    const response = await request(app).post('/api/execute').send({
+      method: 'GET',
+      url: 'https://api.example.com/large-response',
+    });
+
+    expect(axiosSpy).toHaveBeenCalledTimes(1);
+    expect(response.status).toBe(502);
+    expect(response.body.errorCode).toBe('RESPONSE_TOO_LARGE');
+    const history = await RequestHistory.findOne().lean();
+    expect(history.success).toBe(false);
+    expect(history.statusMessage).toBe('RESPONSE_TOO_LARGE');
   });
 
   it('executes GET, POST, PUT, DELETE, 404, 500, and non-JSON responses and sanitizes history', async () => {

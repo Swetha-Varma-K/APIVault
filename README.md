@@ -517,6 +517,41 @@ Automated testing reported 22 passing tests across 2 test files.
 - Database index optimization is deferred until actual query-plan evidence is available.
 - MongoDB transactions were not introduced because replica-set support was not established in the current test environment.
 
+### Activity 5: Backend Testing and Reliability Improvements
+
+**Task:**
+Expand APIVault's backend regression test coverage by testing important failure scenarios, edge cases, redirect behavior and database lifecycle handling.
+
+**How Code0 Assisted:**
+- Identified missing test coverage across backend controllers, services, validators and lifecycle handling.
+- Added tests for history persistence failures after successful upstream execution.
+- Added tests for partial collection deletion and history database failures.
+- Added regression tests for HTTP redirect behavior and response-size error mapping.
+- Added socket-level SSRF protection testing using a local HTTP fixture.
+- Added tests for database shutdown failures and missing MongoDB configuration.
+- Added validation boundary tests for request fields and URLs.
+- Improved MongoDB test cleanup with a dedicated cleanup helper.
+- Added assertions for timestamp-update failure logging.
+
+**Independent Verification:**
+- Reviewed the added tests and test cleanup implementation.
+- Verified database failure scenarios and resulting API responses.
+- Checked redirect method and request-body behavior.
+- Verified the socket-level DNS lookup rejects a private destination before the local fixture receives a request.
+- Checked shutdown failure and missing-configuration handling.
+- Verified validation limits at accepted and rejected boundaries.
+- Ran the backend test suite using Vitest.
+
+**Outcome:**
+Expanded backend regression coverage and improved test cleanup reliability.
+
+Automated testing reported 42 passing tests across 5 test files.
+
+**Limitations:**
+- Database partial-write and execution-history persistence behavior remain known limitations; this activity tests and documents their current behavior rather than fixing them.
+- Response-size testing verifies mocked Axios error mapping, not actual transport-level response-size enforcement.
+- No production database transaction or index changes were introduced.
+
 
 
 

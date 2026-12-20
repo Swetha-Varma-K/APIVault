@@ -83,6 +83,24 @@ describe('APIVault server lifecycle', () => {
     expect(mocks.app.listen).toHaveBeenCalledTimes(1);
   });
 
+  it('does not listen when MongoDB configuration is missing', async () => {
+    const processRef = {
+      on: vi.fn(),
+      exit: vi.fn(),
+    };
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    await startServer({ processRef });
+
+    expect(mocks.mongoose.connect).not.toHaveBeenCalled();
+    expect(mocks.app.listen).not.toHaveBeenCalled();
+    expect(processRef.exit).toHaveBeenCalledWith(1);
+    expect(errorSpy).toHaveBeenCalledWith(
+      'Failed to start APIVault server:',
+      'MONGO_URI environment variable is not configured.'
+    );
+  });
+
   it('closes HTTP before MongoDB and ignores duplicate termination signals', async () => {
     const events = [];
     const handlers = {};
@@ -114,5 +132,62 @@ describe('APIVault server lifecycle', () => {
     await vi.waitFor(() => expect(disconnect).toHaveBeenCalledTimes(1));
     expect(events).toEqual(['close', 'disconnect']);
     expect(processRef.exitCode).toBe(0);
+  });
+
+  it('disconnects once and sets failure exit code when HTTP close fails', async () => {
+    const handlers = {};
+    const processRef = {
+      on: vi.fn((signal, handler) => {
+        handlers[signal] = handler;
+      }),
+      exitCode: undefined,
+    };
+    const closeError = new Error('HTTP close failed');
+    let finishClose;
+    const httpServer = {
+      close: vi.fn((callback) => {
+        finishClose = callback;
+      }),
+    };
+    const disconnect = vi.fn().mockResolvedValue(undefined);
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    registerShutdownHandlers(httpServer, { processRef, disconnect });
+    handlers.SIGINT();
+    handlers.SIGTERM();
+    finishClose(closeError);
+    await vi.waitFor(() => expect(disconnect).toHaveBeenCalledOnce());
+
+    expect(httpServer.close).toHaveBeenCalledOnce();
+    expect(processRef.exitCode).toBe(1);
+  });
+
+  it('sets failure exit code when MongoDB disconnect fails and ignores duplicate signals', async () => {
+    const handlers = {};
+    const processRef = {
+      on: vi.fn((signal, handler) => {
+        handlers[signal] = handler;
+      }),
+      exitCode: undefined,
+    };
+    const httpServer = {
+      close: vi.fn((callback) => callback()),
+    };
+    const disconnect = vi.fn().mockRejectedValue(new Error('MongoDB disconnect failed'));
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    registerShutdownHandlers(httpServer, { processRef, disconnect });
+    handlers.SIGINT();
+    handlers.SIGTERM();
+    await vi.waitFor(() => expect(disconnect).toHaveBeenCalledOnce());
+
+    expect(httpServer.close).toHaveBeenCalledOnce();
+    expect(processRef.exitCode).toBe(1);
+    expect(errorSpy).toHaveBeenCalledWith(
+      'Failed to disconnect MongoDB:',
+      'MongoDB disconnect failed'
+    );
   });
 });
