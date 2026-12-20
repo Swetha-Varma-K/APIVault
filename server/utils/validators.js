@@ -14,6 +14,50 @@ export class ValidationError extends Error {
   }
 }
 
+export const isSensitiveKey = (key) =>
+  SENSITIVE_KEY_PATTERN.test(String(key)) || SENSITIVE_SUBSTRING_PATTERN.test(String(key));
+
+export const sanitizeJsonBodyForHistory = (body) => {
+  if (body === undefined || body === null || body === '') {
+    return '';
+  }
+
+  let parsed;
+  try {
+    parsed = typeof body === 'string' ? JSON.parse(body) : JSON.parse(JSON.stringify(body));
+  } catch {
+    return '[OMITTED: invalid JSON]';
+  }
+
+  const redact = (value) => {
+    if (Array.isArray(value)) {
+      return value.map(redact);
+    }
+    if (value && typeof value === 'object') {
+      return Object.fromEntries(
+        Object.entries(value).map(([key, nestedValue]) => [
+          key,
+          isSensitiveKey(key) ? '[REDACTED]' : redact(nestedValue),
+        ])
+      );
+    }
+    return value;
+  };
+
+  let sanitized;
+  try {
+    sanitized = JSON.stringify(redact(parsed));
+  } catch {
+    return '[OMITTED: invalid JSON]';
+  }
+
+  if (Buffer.byteLength(sanitized, 'utf8') > 65536) {
+    return '[OMITTED: body exceeds 64 KB]';
+  }
+
+  return sanitized;
+};
+
 export const isValidObjectId = (id) => mongoose.Types.ObjectId.isValid(id);
 
 export const assertValidObjectId = (id, label = 'Resource') => {
@@ -148,7 +192,7 @@ export const sanitizeHeadersForHistory = (headers = []) => {
   return headers.filter((h) => {
     const key = (h?.key || '').trim();
     if (!key) return false;
-    return !SENSITIVE_KEY_PATTERN.test(key) && !SENSITIVE_SUBSTRING_PATTERN.test(key);
+    return !isSensitiveKey(key);
   });
 };
 
@@ -158,7 +202,7 @@ export const sanitizeParamsForHistory = (params = []) => {
     .filter((p) => (p?.key || '').trim() !== '')
     .map((p) => {
       const key = p.key.trim();
-      const isSensitive = SENSITIVE_KEY_PATTERN.test(key) || SENSITIVE_SUBSTRING_PATTERN.test(key);
+      const isSensitive = isSensitiveKey(key);
       return {
         key,
         value: isSensitive ? '[REDACTED]' : String(p.value ?? ''),
