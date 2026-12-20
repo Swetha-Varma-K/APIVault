@@ -51,6 +51,18 @@ const mockPublicDns = () => {
 };
 
 describe('APIVault Collections API', () => {
+  it('returns 403 with the standard error envelope for a disallowed CORS origin', async () => {
+    const response = await request(app)
+      .get('/api/health')
+      .set('Origin', 'https://disallowed.example');
+
+    expect(response.status).toBe(403);
+    expect(response.body).toEqual({
+      success: false,
+      message: 'Origin not allowed by CORS',
+    });
+  });
+
   it('creates, retrieves, searches, updates, and cascade-deletes collections', async () => {
     const createRes = await request(app)
       .post('/api/collections')
@@ -203,6 +215,80 @@ describe('APIVault Saved Requests API', () => {
         url: 'https://api.example.com/items',
       });
     expect(missingColRes.status).toBe(404);
+  });
+
+  it('rejects incorrectly typed key/value entries instead of coercing them', async () => {
+    const colRes = await request(app).post('/api/collections').send({ name: 'Strict Types' });
+    const collectionId = colRes.body.data._id;
+    const invalidRows = [
+      { key: 12, value: 'value' },
+      { key: 'key', value: { nested: true } },
+      { key: 'key', value: 'value', enabled: 'false' },
+    ];
+
+    for (const [index, row] of invalidRows.entries()) {
+      const response = await request(app).post('/api/requests').send({
+        collectionId,
+        name: `Invalid Row ${index}`,
+        method: 'GET',
+        url: 'https://api.example.com/items',
+        headers: [row],
+      });
+      expect(response.status).toBe(400);
+      expect(response.body.success).toBe(false);
+    }
+
+    const validRowResponse = await request(app).post('/api/requests').send({
+      collectionId,
+      name: 'Valid Row',
+      method: 'GET',
+      url: 'https://api.example.com/items',
+      queryParams: [{ key: 'debug', value: 'true', enabled: false }],
+    });
+    expect(validRowResponse.status).toBe(201);
+    expect(validRowResponse.body.data.queryParams[0].enabled).toBe(false);
+  });
+
+  it('validates saved bodies for all methods and validates retained bodies after method updates', async () => {
+    const colRes = await request(app).post('/api/collections').send({ name: 'Body Validation' });
+    const collectionId = colRes.body.data._id;
+
+    for (const method of ['GET', 'DELETE']) {
+      const invalidBodyResponse = await request(app).post('/api/requests').send({
+        collectionId,
+        name: `Invalid ${method}`,
+        method,
+        url: 'https://api.example.com/items',
+        body: '{invalid',
+      });
+      expect(invalidBodyResponse.status).toBe(400);
+    }
+
+    const validGetResponse = await request(app).post('/api/requests').send({
+      collectionId,
+      name: 'Valid GET Body',
+      method: 'GET',
+      url: 'https://api.example.com/items',
+      body: '{"kept":"for compatibility"}',
+    });
+    expect(validGetResponse.status).toBe(201);
+    expect(validGetResponse.body.data.body).toBe('{"kept":"for compatibility"}');
+
+    const legacyRequest = await ApiRequest.create({
+      collectionId,
+      name: 'Legacy malformed GET',
+      method: 'GET',
+      url: 'https://api.example.com/legacy',
+      body: '{legacy-invalid',
+    });
+    const updateResponse = await request(app)
+      .put(`/api/requests/${legacyRequest._id}`)
+      .send({ method: 'POST' });
+
+    expect(updateResponse.status).toBe(400);
+    const unchanged = await ApiRequest.findById(legacyRequest._id).lean();
+    expect(unchanged.method).toBe('GET');
+    expect(unchanged.body).toBe('{legacy-invalid');
   });
 });
 
@@ -578,5 +664,38 @@ describe('APIVault Execution, SSRF Protection, and History', () => {
     expect(hist.status).toBe(200);
     expect(hist.body.data).toHaveLength(1);
     expect(hist.body.data[0].success).toBe(false);
+  });
+
+  it('rejects invalid history filters and preserves default and capped limits', async () => {
+    const records = Array.from({ length: 205 }, (_, index) => ({
+      method: 'GET',
+      url: `https://api.example.com/history/${index}`,
+      statusCode: 200,
+      responseTime: 1,
+      timestamp: new Date(Date.now() + index),
+    }));
+    await RequestHistory.insertMany(records);
+
+    for (const invalidQuery of [
+      '/api/history?status=unknown',
+      '/api/history?limit=10abc',
+      '/api/history?status=2xx&status=4xx',
+      '/api/history?limit=10&limit=20',
+    ]) {
+      const invalidResponse = await request(app).get(invalidQuery);
+      expect(invalidResponse.status).toBe(400);
+      expect(invalidResponse.body.success).toBe(false);
+    }
+
+    const defaultResponse = await request(app).get('/api/history');
+    const emptyLimitResponse = await request(app).get('/api/history?limit=');
+    expect(defaultResponse.status).toBe(200);
+    expect(defaultResponse.body.data).toHaveLength(50);
+    expect(emptyLimitResponse.status).toBe(200);
+    expect(emptyLimitResponse.body.data).toHaveLength(50);
+
+    const cappedResponse = await request(app).get('/api/history?limit=500');
+    expect(cappedResponse.status).toBe(200);
+    expect(cappedResponse.body.data).toHaveLength(200);
   });
 });
