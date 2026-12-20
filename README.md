@@ -163,7 +163,7 @@ apivault/
 
 ### 1. Clone the repository
 ```bash
-git clone <your-github-repo-url>
+git clone https://github.com/Swetha-Varma-K/APIVault.git
 cd apivault
 ```
 
@@ -265,25 +265,27 @@ All responses follow a consistent JSON envelope (`{ success: true, data: ... }` 
 
 ---
 
+
 ## Screenshots
 
 ### Dashboard
-![Dashboard](docs/screenshots/dashboard.webp)
+![Dashboard](screenshots/dashboard.webp)
 
 ### Request Builder
-![Request Builder](docs/screenshots/get-request-success.webp)
+![Request Builder](screenshots/get-request-success.webp)
 
 ### POST Request
-![POST Request](docs/screenshots/post-request-success.webp)
+![POST Request](screenshots/post-request-success.webp)
 
 ### Collections
-![Collections](docs/screenshots/collections.webp)
+![Collections](screenshots/collections.webp)
 
 ### Request History
-![Request History](docs/screenshots/request-history.webp)
+![Request History](screenshots/request-history.webp)
 
 ### SSRF Protection
-![SSRF Protection](docs/screenshots/ssrf-protection.webp)
+![SSRF Protection](screenshots/ssrf-protection.webp)
+
 
 ---
 
@@ -317,7 +319,11 @@ Verified spawning `node server.js` (connected to a local test MongoDB instance) 
 - Live collection creation, saved request creation, `/api/dashboard` counts, live SSRF `400` block, and collection deletion succeeded over HTTP.
 - Vite dev server served the React application HTML cleanly.
 
-> **Manual Verification Pending:** Live testing against your personal **MongoDB Atlas** cluster (`MONGO_URI` in `server/.env`) and live external internet endpoints from the browser UI should be executed after configuring `.env`.
+> > **Manual Verification:** The application was manually exercised
+> through the browser using external test APIs. GET, POST, PUT,
+> PATCH and DELETE requests, query parameters, custom headers,
+> JSON request bodies, request history and persistence were checked.
+> Automated backend integration tests use an in-memory MongoDB instance.
 
 ---
 
@@ -342,25 +348,6 @@ Verified spawning `node server.js` (connected to a local test MongoDB instance) 
 
 ## AI-Assisted Development Experience – Code0
 
-> Document 3–5 genuine interactions performed using the **Code0 VS Code extension** below before final submission.
-
-### Activity 1: [Development Task Name]
-- **Development task:** *(Describe the task you used Code0 for)*
-- **Actual Code0 prompt or interaction:** *(Paste or summarize your actual Code0 prompt)*
-- **How Code0 assisted:** *(Explain what Code0 generated or suggested)*
-- **What I independently verified:** *(Describe the tests, file checks, or debugging you performed)*
-- **Final outcome:** *(Summarize the final working result)*
-
-### Activity 2: [Development Task Name]
-- **Development task:**
-- **Actual Code0 prompt or interaction:**
-- **How Code0 assisted:**
-- **What I independently verified:**
-- **Final outcome:**
-
-### Activity 3: [Development Task Name]
-- **Development task:**
-- **Actual Code0 prompt or interaction:**
-- **How Code0 assisted:**
-- **What I independently verified:**
-- **Final outcome:**
+Code0 was configured and authentication was completed.
+However, GitHub Copilot model-access restrictions prevented
+successful AI-assisted interactions during this development session.
