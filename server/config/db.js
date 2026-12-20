@@ -1,5 +1,17 @@
 import mongoose from 'mongoose';
 
+mongoose.connection.on('connected', () => {
+  console.log(`MongoDB connected: ${mongoose.connection.host}`);
+});
+
+mongoose.connection.on('disconnected', () => {
+  console.log('MongoDB disconnected');
+});
+
+mongoose.connection.on('error', (err) => {
+  console.error('MongoDB connection error:', err.message);
+});
+
 const connectDB = async () => {
   const mongoUri = process.env.MONGO_URI;
 
@@ -11,7 +23,6 @@ const connectDB = async () => {
     serverSelectionTimeoutMS: 10000,
   });
 
-  console.log(`MongoDB connected: ${conn.connection.host}`);
   return conn;
 };
 
