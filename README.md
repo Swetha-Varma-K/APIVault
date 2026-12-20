@@ -263,6 +263,23 @@ All responses follow a consistent JSON envelope (`{ success: true, data: ... }` 
 | `GET` | `/api/history?method=&status=&search=&limit=` | List executed request history sorted by most recent timestamp. |
 | `DELETE` | `/api/history` | Clear all request history records. |
 
+Request history is stored as independent, global records; it is not linked to a
+collection or saved request. Deleting a collection and its saved requests does
+not delete history entries.
+
+### Database Consistency Notes
+
+- Collection deletion removes saved requests and then the collection in
+  separate database operations; the operation is not transactional, so a
+  database failure between writes can leave a partial result.
+- Collection access timestamps are best-effort metadata. A timestamp update
+  failure is logged and does not change a successful saved-request create or
+  update response.
+- API execution and history persistence are separate operations. An upstream
+  request may succeed even if saving its history record subsequently fails.
+- Index changes are deferred until query plans are evaluated with MongoDB
+  `explain()` evidence. No transaction or index changes are introduced here.
+
 ---
 
 
@@ -330,6 +347,8 @@ Verified spawning `node server.js` (connected to a local test MongoDB instance) 
 ## Known Limitations
 
 - **Single-Workspace Assessment MVP:** There is no user authentication, login, or multi-tenant workspace isolation. Anyone with access to the local server shares the same workspace.
+- **Non-Transactional Multi-Operation Writes:** Collection deletion and API execution/history persistence are separate operations, not atomic transactions. A database failure can leave collection deletion partially applied, or return an error after an upstream request has already succeeded. Collection timestamp updates are best-effort.
+- **Index Tuning Deferred:** Existing indexes have not been changed; any additions or removals should be based on measured query plans using MongoDB `explain()`.
 - **JSON-Focused Body Editor:** The request builder primarily targets JSON payloads for `POST`, `PUT`, and `PATCH` requests rather than multipart file uploads or GraphQL schemas.
 - **Single-Request Execution:** Requests are executed individually rather than as automated collection test runners or pre-request scripting pipelines.
 - **SSRF Blocking Intentional Trade-off:** Requests targeting `localhost`, `127.0.0.1`, or private LAN IP addresses are intentionally blocked by the SSRF guard; testing against local APIs on the same host is disallowed by design.
@@ -453,6 +472,55 @@ Automated testing reported 17 passing tests across one test file.
 
 **Limitations:**
 Two findings involving partial database writes and history persistence failures after successful upstream execution were documented for future improvements. They were not modified as part of this activity.
+
+### Activity 4: Database Architecture, Lifecycle and Data Consistency Improvements
+
+**Task:**
+Review and improve APIVault's MongoDB connection lifecycle, database write handling and data consistency documentation.
+
+**How Code0 Assisted:**
+- Reviewed MongoDB connection configuration and lifecycle management.
+- Implemented MongoDB connection-state logging for connected, disconnected and error events.
+- Implemented graceful shutdown handling for SIGINT and SIGTERM.
+- Ensured the HTTP server closes before the MongoDB connection is disconnected.
+- Improved request creation and update handling by making collection timestamp updates best-effort.
+- Added regression tests for database lifecycle management and timestamp-update failures.
+- Documented independent global request history and database consistency limitations.
+
+**Independent Verification:**
+- Inspected the modified database configuration and server startup files.
+- Verified MongoDB connection-state event handling.
+- Checked graceful shutdown behavior for SIGINT and SIGTERM.
+- Verified that the HTTP server closes before MongoDB disconnection.
+- Tested that request creation and updates remain successful when secondary timestamp updates fail.
+- Reviewed the updated database documentation.
+- Ran the backend test suite using Vitest.
+
+**Outcome:**
+Improved database connection lifecycle management and graceful shutdown behavior. Request creation and updates no longer return misleading errors when nonessential collection timestamp updates fail.
+
+Automated testing reported 22 passing tests across 2 test files.
+
+**Files Modified:**
+- server/config/db.js
+- server/server.js
+- server/controllers/requestController.js
+- server/tests/api.test.js
+- server/tests/serverLifecycle.test.js
+- README.md
+
+**Limitations:**
+- Request history remains independent of collections and saved requests.
+- Historical records remain available after collection deletion.
+- Multi-operation database writes are not transactional.
+- Execution may succeed at the external API while subsequent history persistence fails.
+- Database index optimization is deferred until actual query-plan evidence is available.
+- MongoDB transactions were not introduced because replica-set support was not established in the current test environment.
+
+
+
+
+
 
 
 

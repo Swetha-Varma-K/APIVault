@@ -112,9 +112,13 @@ export const createRequest = async (req, res, next) => {
       body: validatedBody,
     });
 
-    await Collection.findByIdAndUpdate(collectionId, {
-      lastAccessedAt: new Date(),
-    });
+    try {
+      await Collection.findByIdAndUpdate(collectionId, {
+        lastAccessedAt: new Date(),
+      });
+    } catch (err) {
+      console.error('Failed to update collection access timestamp:', err.message);
+    }
 
     res.status(201).json({
       success: true,
@@ -180,9 +184,13 @@ export const updateRequest = async (req, res, next) => {
 
     const updated = await existing.save();
 
-    await Collection.findByIdAndUpdate(updated.collectionId, {
-      lastAccessedAt: new Date(),
-    });
+    try {
+      await Collection.findByIdAndUpdate(updated.collectionId, {
+        lastAccessedAt: new Date(),
+      });
+    } catch (err) {
+      console.error('Failed to update collection access timestamp:', err.message);
+    }
 
     res.status(200).json({
       success: true,

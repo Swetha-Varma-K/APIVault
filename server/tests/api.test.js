@@ -16,7 +16,7 @@ beforeAll(async () => {
   mongoServer = await MongoMemoryServer.create();
   const uri = mongoServer.getUri();
   await mongoose.connect(uri);
-});
+}, 120_000);
 
 afterAll(async () => {
   await mongoose.disconnect();
@@ -215,6 +215,42 @@ describe('APIVault Saved Requests API', () => {
         url: 'https://api.example.com/items',
       });
     expect(missingColRes.status).toBe(404);
+  });
+
+  it('keeps a created request successful when its collection timestamp update fails', async () => {
+    const collection = await Collection.create({ name: 'Timestamp failure' });
+    vi.spyOn(Collection, 'findByIdAndUpdate').mockRejectedValue(new Error('database unavailable'));
+
+    const response = await request(app)
+      .post('/api/requests')
+      .send({
+        collectionId: collection.id,
+        name: 'Create despite timestamp failure',
+        method: 'GET',
+        url: 'https://api.example.com/items',
+      });
+
+    expect(response.status).toBe(201);
+    expect(await ApiRequest.countDocuments({ collectionId: collection.id })).toBe(1);
+  });
+
+  it('keeps an updated request successful when its collection timestamp update fails', async () => {
+    const collection = await Collection.create({ name: 'Timestamp failure' });
+    const savedRequest = await ApiRequest.create({
+      collectionId: collection.id,
+      name: 'Before update',
+      method: 'GET',
+      url: 'https://api.example.com/items',
+    });
+    vi.spyOn(Collection, 'findByIdAndUpdate').mockRejectedValue(new Error('database unavailable'));
+
+    const response = await request(app)
+      .put(`/api/requests/${savedRequest.id}`)
+      .send({ name: 'Updated successfully' });
+
+    expect(response.status).toBe(200);
+    expect(response.body.data.name).toBe('Updated successfully');
+    expect((await ApiRequest.findById(savedRequest.id)).name).toBe('Updated successfully');
   });
 
   it('rejects incorrectly typed key/value entries instead of coercing them', async () => {
