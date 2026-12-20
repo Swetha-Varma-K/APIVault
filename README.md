@@ -547,6 +547,14 @@ Expanded backend regression coverage and improved test cleanup reliability.
 
 Automated testing reported 42 passing tests across 5 test files.
 
+**Files Modified:**
+- server/tests/api.test.js
+- server/tests/apiExecutionService.test.js
+- server/tests/helpers/mongoTestCleanup.js
+- server/tests/mongoTestCleanup.test.js
+- server/tests/serverLifecycle.test.js
+- server/tests/validators.test.js
+
 **Limitations:**
 - Database partial-write and execution-history persistence behavior remain known limitations; this activity tests and documents their current behavior rather than fixing them.
 - Response-size testing verifies mocked Axios error mapping, not actual transport-level response-size enforcement.
