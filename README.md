@@ -415,6 +415,45 @@ Redaction depends on configured sensitive-key patterns.
 The redirect tests use mocked Axios requests and do not
 establish real network-level behaviour.
 
+### Activity 3: Backend API Validation and Error Handling Improvements
+
+**Task:**
+Review and improve backend API validation and error handling in APIVault.
+
+**How Code0 Assisted:**
+- Reviewed request-field validation and identified unintended type coercion.
+- Improved strict validation of key/value fields and boolean values.
+- Improved JSON body validation for saved requests across HTTP methods.
+- Ensured retained request bodies are validated when the HTTP method changes.
+- Improved history query validation for status filters and limit parameters.
+- Updated CORS rejection handling to return HTTP 403 for disallowed origins.
+- Added regression tests for the implemented improvements.
+
+**Independent Verification:**
+- Inspected the modified source files and implementation.
+- Verified invalid key/value types are rejected instead of coerced.
+- Verified malformed saved request bodies are rejected.
+- Checked validation when updating the HTTP method without replacing the existing body.
+- Verified invalid history filters and partial numeric limits are rejected.
+- Confirmed default and maximum history limits are preserved.
+- Verified disallowed CORS origins return HTTP 403 with the standard error response.
+- Ran the backend test suite using Vitest.
+
+**Outcome:**
+Improved backend request validation, history query validation, and CORS error handling.
+
+Automated testing reported 17 passing tests across one test file.
+
+**Files Modified:**
+- server/utils/validators.js
+- server/controllers/requestController.js
+- server/controllers/historyController.js
+- server/app.js
+- server/tests/api.test.js
+
+**Limitations:**
+Two findings involving partial database writes and history persistence failures after successful upstream execution were documented for future improvements. They were not modified as part of this activity.
+
 
 
 

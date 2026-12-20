@@ -175,9 +175,8 @@ export const updateRequest = async (req, res, next) => {
       existing.queryParams = validateKeyValuePairs(queryParams, 'queryParams');
     }
 
-    if (body !== undefined) {
-      existing.body = validateJsonBody(body, effectiveMethod);
-    }
+    const effectiveBody = body !== undefined ? body : existing.body;
+    existing.body = validateJsonBody(effectiveBody, effectiveMethod);
 
     const updated = await existing.save();
 

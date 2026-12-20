@@ -128,9 +128,19 @@ export const validateKeyValuePairs = (items, fieldName = 'items') => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) {
       throw new ValidationError(`Each entry in ${fieldName} must be an object (index ${idx})`);
     }
-    const key = item.key === undefined || item.key === null ? '' : String(item.key);
-    const value = item.value === undefined || item.value === null ? '' : String(item.value);
-    const enabled = item.enabled === undefined ? true : Boolean(item.enabled);
+    if (typeof item.key !== 'string') {
+      throw new ValidationError(`${fieldName} key at index ${idx} must be a string`);
+    }
+    if (typeof item.value !== 'string') {
+      throw new ValidationError(`${fieldName} value at index ${idx} must be a string`);
+    }
+    if (item.enabled !== undefined && typeof item.enabled !== 'boolean') {
+      throw new ValidationError(`${fieldName} enabled at index ${idx} must be a boolean`);
+    }
+
+    const key = item.key;
+    const value = item.value;
+    const enabled = item.enabled === undefined ? true : item.enabled;
 
     if (key.length > 256) {
       throw new ValidationError(`${fieldName} key at index ${idx} exceeds 256 characters`);
@@ -153,10 +163,6 @@ export const validateJsonBody = (body, method) => {
   }
 
   const serialized = typeof body === 'string' ? body : JSON.stringify(body, null, 2);
-
-  if (method === 'GET' || method === 'DELETE') {
-    return serialized;
-  }
 
   if (!serialized.trim()) {
     return '';

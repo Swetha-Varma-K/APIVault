@@ -1,5 +1,5 @@
 import RequestHistory from '../models/RequestHistory.js';
-import { normalizeMethod } from '../utils/validators.js';
+import { ValidationError, normalizeMethod } from '../utils/validators.js';
 
 const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -20,13 +20,31 @@ export const getHistory = async (req, res, next) => {
       else if (s === '5xx') filter.statusCode = { $gte: 500, $lt: 600 };
       else if (s === 'error' || s === 'failed') filter.statusCode = null;
       else if (/^\d{3}$/.test(s)) filter.statusCode = Number(s);
+      else throw new ValidationError('Unsupported history status filter');
+    } else if (status !== undefined && typeof status !== 'string') {
+      throw new ValidationError('History status filter must be a string');
     }
 
     if (typeof search === 'string' && search.trim()) {
       filter.url = { $regex: escapeRegex(search.trim()), $options: 'i' };
     }
 
-    const parsedLimit = Math.min(Math.max(parseInt(limit, 10) || 50, 1), 200);
+    let parsedLimit = 50;
+    if (limit !== undefined) {
+      if (typeof limit !== 'string') {
+        throw new ValidationError('History limit must be a string');
+      }
+      if (limit.trim() !== '') {
+        if (!/^-?\d+$/.test(limit.trim())) {
+          throw new ValidationError('History limit must be a complete integer');
+        }
+        const requestedLimit = Number(limit);
+        if (!Number.isSafeInteger(requestedLimit)) {
+          throw new ValidationError('History limit must be a safe integer');
+        }
+        parsedLimit = Math.min(Math.max(requestedLimit, 1), 200);
+      }
+    }
 
     const [history, total] = await Promise.all([
       RequestHistory.find(filter)
